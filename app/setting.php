@@ -6,7 +6,7 @@
  * @author  Yo Yamamoto <cross_sphere@hotmail.com>
  */
 class Setting {
-	
+
 	// このクラスのインスタンス
 	protected static $instance = null;
 
@@ -19,11 +19,11 @@ class Setting {
 		} // end if
 		return self::$instance;
 	} // end get_instance
-	
-	// DB wp_options table labelname 'option_name' 
+
+	// DB wp_options table labelname 'option_name'
 	private $option_name;
 
-	private $setting_group_name;
+	private $register_setting_group;
 
 	private $capability;
 
@@ -73,16 +73,6 @@ class Setting {
 		// Allow people to change what capability is required to use this plugin
 		$this->capability = apply_filters('media_directory_arrange_cap', 'manage_options');
 
-		register_activation_hook( __FILE__, array( __class__, 'install_options' ) );
-		
-		register_uninstall_hook( __FILE__, array( __class__, 'delete_options' ) );
-	}
-
-	static function install_options(){
-	}
-
-	static function delete_options(){
-		delete_option( $this->option_name );
 	}
 
 	/**
@@ -103,10 +93,9 @@ class Setting {
 	 * 設定の保存許可
 	 */
 	function add_admin_init(){
-		
-		$option_data = get_option( $this->option_name );
 
-		d($option_data);
+		$option_data = (array) get_option( $this->option_name, array() );
+
 
 		// オプションフィールドの登録
 		register_setting(
@@ -126,15 +115,15 @@ class Setting {
 		$fields_ID_01 = 'mda_permalink';
 		add_settings_field(
 			$fields_ID_01, // ID
-			'保存先パスのテンプレート', // Title 
+			'保存先パスのテンプレート', // Title
 			function( $arg ) use ( $fields_ID_01, $option_data ){
 				?>
 					<input type="text" data-target="<?php echo $this->option_name; ?>" id="<?php echo $this->option_name; ?>[<?php echo $fields_ID_01; ?>]" name="<?php echo $this->option_name; ?>[<?php echo $fields_ID_01; ?>]" value="<?php echo ( isset( $option_data[$fields_ID_01] ) ? esc_attr( $option_data[$fields_ID_01] ) : '' ) ?>" style="width:100%; max-width:500px;" />
 				<?php
-					$wud = wp_upload_dir();
+					$wud = wp_upload_dir( null, false );
 					$upload_dir = $wud['basedir'];
 				?>
-				<p><code><?php echo $upload_dir; ?></code></p>
+				<p><code><?php echo esc_html( $upload_dir ); ?></code></p>
 				<?php
 			}, // Callback
 			$this->page, // Page
@@ -145,24 +134,27 @@ class Setting {
 		$fields_ID_02 = 'mda_example_attachment_ID';
 		add_settings_field(
 			$fields_ID_02, // ID
-			'移動先フォルダ テスト用 アタッチメントID', // Title 
+			'移動先フォルダ テスト用 アタッチメントID', // Title
 			function( $arg ) use ( $fields_ID_02, $option_data ){
 				?>
-       	<input type="text" id="<?php echo $this->option_name; ?>[<?php echo $fields_ID_02; ?>]" name="<?php echo $this->option_name; ?>[<?php echo $fields_ID_02; ?>]" value="<?php echo ( isset( $option_data[$fields_ID_02] ) ? esc_attr( $option_data[$fields_ID_02] ) : '' ) ?>" />
+					<input type="text" id="<?php echo $this->option_name; ?>[<?php echo $fields_ID_02; ?>]" name="<?php echo $this->option_name; ?>[<?php echo $fields_ID_02; ?>]" value="<?php echo ( isset( $option_data[$fields_ID_02] ) ? esc_attr( $option_data[$fields_ID_02] ) : '' ) ?>" />
 				<?php
-					$attachment_id = $option_data[$fields_ID_02];
+					$attachment_id = absint( $option_data[$fields_ID_02] ?? 0 );
+					if ( 'attachment' !== get_post_type( $attachment_id ) || ! current_user_can( 'edit_post', $attachment_id ) ) {
+						return;
+					}
 					$upload_path = $this->get_upload_path( $attachment_id );
-					echo '<p>移動先フォルダ：<code>' . $upload_path['path'] . '/</code></p>';
+					echo '<p>移動先フォルダ：<code>' . esc_html( $upload_path['path'] ) . '/</code></p>';
 			}, // Callback
 			$this->page, // Page
 			'mda_setting_section' // Section ID
 		);
 
 	}
-	
+
 	/**
 	 * 設定画面のインタフェース
-	 * 
+	 *
 	 * @access public
 	 * @since 1.0
 	 */
@@ -210,14 +202,13 @@ class Setting {
 		<?php
 	}
 
-	private function get_upload_path( $attachiment_id ){
-		$upload_dir = wp_upload_dir();
-		$custom_dir = $this->generate_path( $attachiment_id );
-		$upload_dir['path'] 	 = str_replace($upload_dir['subdir'], '', $upload_dir['path']); //remove default subdir (year/month)
-		$upload_dir['url']	 = str_replace($upload_dir['subdir'], '', $upload_dir['url']);
-		$upload_dir['subdir']  = $custom_dir;
-		$upload_dir['path'] 	.= $custom_dir;
-		$upload_dir['url'] 	.= $custom_dir;
+	public function get_upload_path( $attachment_id ){
+		$upload_dir = wp_upload_dir( null, false );
+		$custom_dir = $this->generate_path( $attachment_id );
+		$subdir = trim( $custom_dir, '/' );
+		$upload_dir['subdir'] = '' === $subdir ? '' : '/' . $subdir;
+		$upload_dir['path'] = untrailingslashit( $upload_dir['basedir'] ) . $upload_dir['subdir'];
+		$upload_dir['url'] = untrailingslashit( $upload_dir['baseurl'] ) . $upload_dir['subdir'];
 		return $upload_dir;
 	}
 
@@ -225,15 +216,18 @@ class Setting {
 	/**
 	 * テンプレートパーマリンクから移動先パスを生成
 	 */
-	function generate_path( $attachiment_id ){
-		$option_data = get_option( $this->option_name );
-		$customdir = $option_data['mda_permalink'];
-		foreach( $this->placeholder as $holder => $description ){
+	function generate_path( $attachment_id ){
+		$option_data = (array) get_option( $this->option_name, array() );
+		$customdir = (string) ( $option_data['mda_permalink'] ?? '' );
+		foreach ( array_keys( $this->placeholder ) as $holder ) {
+			if ( false === strpos( $customdir, '%' . $holder . '%' ) ) {
+				continue;
+			}
 			$customdir = str_replace(
 				'%'.$holder.'%',
 				call_user_func(
 					array( $this, 'get_'.$holder ),
-					$attachiment_id
+					$attachment_id
 				),
 				$customdir
 			);
@@ -241,7 +235,7 @@ class Setting {
 		while(strpos($customdir, '//') !== false){
 			$customdir = str_replace('//', '/', $customdir); //avoid duplicate slashes.
 		}
-		return apply_filters( 'mda_generate_path', $customdir, $attachiment_id );
+		return apply_filters( 'mda_generate_path', $customdir, $attachment_id );
 	}
 
 
@@ -260,20 +254,20 @@ class Setting {
 		$wp_filetype = wp_check_filetype( $path );
 		return ( ! empty( $wp_filetype['ext'] ) ) ? $wp_filetype['ext'] : '' ;
 	}
-	
+
 	private function get_post_id( $attachment_id ){
 		return sanitize_title( get_post_field( 'post_parent', $attachment_id ) );
 	}
 
 	private function get_author( $attachment_id ){
 		$user = get_userdata( get_post_field( 'post_author', $attachment_id ) );
-		return sanitize_title( $user->user_nicename );
+		return sanitize_title( ($user->user_nicename ?? '') );
 	}
 
 	private function get_author_role( $attachment_id ){
 		$post = get_post( $attachment_id );
 		$user = get_userdata( $post->post_author );
-		return $user->roles[0];
+		return $user->roles[0] ?? '';
 	}
 
 	private function get_post_slug( $attachment_id ){
@@ -307,8 +301,8 @@ class Setting {
 		return sanitize_title( $day );
 	}
 
-	private function get_current_user( $attachiment_id ){
-		if( ! is_user_logged_in() ) return;
+	private function get_current_user( $attachment_id ){
+		if( ! is_user_logged_in() ) return '';
 		$current_user = wp_get_current_user();
 		$user_slug = $current_user->user_nicename;
 		return sanitize_title( $user_slug );
@@ -316,24 +310,17 @@ class Setting {
 
 	private function get_category( $attachment_id ){
 		$categories = get_the_terms( $this->get_post_id( $attachment_id ), 'category' );
+		if ( ! is_array( $categories ) || empty( $categories ) ) {
+			return '';
+		}
 		return sanitize_title( $categories[0]->taxonomy . '_' . $categories[0]->slug );
 	}
 
 	private function get_post_tag( $attachment_id ){
 		$post_tags = get_the_terms( $this->get_post_id( $attachment_id ), 'post_tag' );
+		if ( ! is_array( $post_tags ) || empty( $post_tags ) ) {
+			return '';
+		}
 		return sanitize_title( $post_tags[0]->taxonomy . '_' . $post_tags[0]->slug );
 	}
-	/*
-		if(get_option('uploads_use_yearmonth_folders') && stripos($options['template'], '/%year%/%monthnum%') !== 0){
-			$options['template'] = '/%year%/%monthnum%'.$options['template'];
-		}	
-	$ancestors = get_post_ancestors( $attachment_id );
-	d( $ancestors );
-	*/
-
-
-
-
-
-} // end class
-?>
+}
