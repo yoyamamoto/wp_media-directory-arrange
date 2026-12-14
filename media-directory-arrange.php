@@ -11,7 +11,7 @@
  * @wordpress-plugin
  * Plugin Name: Media Directory Arrange
  * Plugin URI:  -
- * Description: アップロードされているメディアファイルをuploads/ポストタイプ/投稿スラッグのディレクトリへ移動させます。
+ * Description: Preview image destinations using a configurable uploads directory template.
  * Version:     1.0.0
  * Author:      Yo Yamamoto
  * Author URI:  http://pulltab.info
